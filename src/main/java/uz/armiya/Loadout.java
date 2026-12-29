@@ -4,6 +4,9 @@ import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.ContainerComponent;
 import net.minecraft.component.type.NbtComponent;
 import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.collection.DefaultedList;
 
@@ -37,6 +40,39 @@ public final class Loadout {
                 .copyNbt().getInt("style", Styles.CUSTOM);
     }
 
+    private static NbtCompound data(ItemStack staff) {
+        return staff.getOrDefault(DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT).copyNbt();
+    }
+
+    /** Uslub to'plami: Custom, o'zgartirilgan yoki tayyor holati. */
+    public static DefaultedList<ItemStack> kit(ItemStack staff, int style, ServerWorld world) {
+        if (style == Styles.CUSTOM) return read(staff);
+        NbtElement saved = data(staff).get("kit" + style);
+        if (saved == null) return Styles.build(style, world);
+        DefaultedList<ItemStack> list = DefaultedList.ofSize(SIZE, ItemStack.EMPTY);
+        ContainerComponent.CODEC.parse(world.getRegistryManager().getOps(NbtOps.INSTANCE), saved)
+                .result().ifPresent(kit -> kit.copyTo(list));
+        return list;
+    }
+
+    public static void writeKit(ItemStack staff, int style, DefaultedList<ItemStack> list, ServerWorld world) {
+        if (style == Styles.CUSTOM) {
+            write(staff, list);
+            return;
+        }
+        NbtCompound nbt = data(staff);
+        nbt.put("kit" + style, ContainerComponent.CODEC
+                .encodeStart(world.getRegistryManager().getOps(NbtOps.INSTANCE), ContainerComponent.fromStacks(list))
+                .getOrThrow());
+        staff.set(DataComponentTypes.CUSTOM_DATA, NbtComponent.of(nbt));
+    }
+
+    public static void resetKit(ItemStack staff, int style) {
+        NbtCompound nbt = data(staff);
+        nbt.remove("kit" + style);
+        staff.set(DataComponentTypes.CUSTOM_DATA, NbtComponent.of(nbt));
+    }
+
     public static void setStyle(ItemStack staff, int style) {
         save(staff, count(staff), level(staff), style);
     }
@@ -50,7 +86,7 @@ public final class Loadout {
     }
 
     private static void save(ItemStack staff, int count, int level, int style) {
-        NbtCompound nbt = new NbtCompound();
+        NbtCompound nbt = data(staff); // o'zgartirilgan uslublar o'chib ketmasin
         nbt.putInt("count", count);
         nbt.putInt("level", level);
         nbt.putInt("style", style);

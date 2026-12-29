@@ -19,7 +19,7 @@ public final class Army {
         ServerWorld world = (ServerWorld) player.getEntityWorld();
         int count = Loadout.count(staff);
         int style = Loadout.style(staff);
-        DefaultedList<ItemStack> loadout = style == Styles.CUSTOM ? Loadout.read(staff) : Styles.build(style, world);
+        DefaultedList<ItemStack> loadout = Loadout.kit(staff, style, world);
 
         double yaw = Math.toRadians(player.getYaw());
         double fx = -Math.sin(yaw), fz = Math.cos(yaw);

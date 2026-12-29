@@ -12,6 +12,7 @@ import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.SimpleNamedScreenHandlerFactory;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.collection.DefaultedList;
 
@@ -27,9 +28,10 @@ public final class Menus {
                 (syncId, inv, p) -> new MainMenu(syncId, inv, staff), Text.literal("Armiya")));
     }
 
-    private static void openInventory(ServerPlayerEntity player, ItemStack staff) {
+    private static void openInventory(ServerPlayerEntity player, ItemStack staff, int style, boolean editing) {
+        String title = Styles.NAMES[style] + (editing ? " (tahrirlash)" : " (ko'rish)");
         player.openHandledScreen(new SimpleNamedScreenHandlerFactory(
-                (syncId, inv, p) -> new LoadoutMenu(syncId, inv, staff), Text.literal("Botlar inventari")));
+                (syncId, inv, p) -> new LoadoutMenu(syncId, inv, staff, style, editing), Text.literal(title)));
     }
 
     private static void openStyles(ServerPlayerEntity player, ItemStack staff) {
@@ -61,8 +63,12 @@ public final class Menus {
             if (slot == 53) {
                 openMain(serverPlayer, staff);
             } else if (slot < Styles.NAMES.length) {
-                Loadout.setStyle(staff, slot);
-                if (slot == Styles.CUSTOM) openInventory(serverPlayer, staff);
+                if (action == SlotActionType.PICKUP && button == 1) { // o'ng tugma: ko'rish
+                    openInventory(serverPlayer, staff, slot, slot == Styles.CUSTOM);
+                    return;
+                }
+                Loadout.setStyle(staff, slot); // chap tugma: tanlash
+                if (slot == Styles.CUSTOM) openInventory(serverPlayer, staff, slot, true);
                 else openMain(serverPlayer, staff);
             }
         }
@@ -120,7 +126,7 @@ public final class Menus {
                 case 3 -> Loadout.setCount(staff, count - 1);
                 case 5 -> Loadout.setCount(staff, count + 1);
                 case 6 -> Loadout.setCount(staff, count + 10);
-                case 11 -> { openInventory(serverPlayer, staff); return; }
+                case 11 -> { openInventory(serverPlayer, staff, Styles.CUSTOM, true); return; }
                 case 13 -> { openStyles(serverPlayer, staff); return; }
                 case 15 -> Loadout.setLevel(staff, (Loadout.level(staff) + 1) % 3);
                 case 20 -> { serverPlayer.closeHandledScreen(); Army.summon(serverPlayer, staff); return; }
@@ -141,16 +147,23 @@ public final class Menus {
     static class LoadoutMenu extends GenericContainerScreenHandler {
         private final ItemStack staff;
         private final SimpleInventory items;
+        private final int style;
+        private final boolean editing;
+        private final ServerWorld world;
 
-        LoadoutMenu(int syncId, PlayerInventory playerInventory, ItemStack staff) {
-            this(syncId, playerInventory, staff, new SimpleInventory(54));
+        LoadoutMenu(int syncId, PlayerInventory playerInventory, ItemStack staff, int style, boolean editing) {
+            this(syncId, playerInventory, staff, style, editing, new SimpleInventory(54));
         }
 
-        private LoadoutMenu(int syncId, PlayerInventory playerInventory, ItemStack staff, SimpleInventory items) {
+        private LoadoutMenu(int syncId, PlayerInventory playerInventory, ItemStack staff, int style,
+                boolean editing, SimpleInventory items) {
             super(ScreenHandlerType.GENERIC_9X6, syncId, playerInventory, items, 6);
             this.staff = staff;
             this.items = items;
-            DefaultedList<ItemStack> saved = Loadout.read(staff);
+            this.style = style;
+            this.editing = editing;
+            this.world = (ServerWorld) playerInventory.player.getEntityWorld();
+            DefaultedList<ItemStack> saved = Loadout.kit(staff, style, world);
             for (int i = 0; i < 36; i++) items.setStack(i, saved.get(i));
             for (int i = 0; i < 5; i++) items.setStack(45 + i, saved.get(36 + i));
             String[] labels = {"Pastda: Bosh", "Pastda: Ko'krak (zirh/elitra)", "Pastda: Oyoq", "Pastda: Poyabzal", "Pastda: Offhand"};
@@ -159,6 +172,10 @@ public final class Menus {
                         : icon(Items.GRAY_STAINED_GLASS_PANE, " "));
             }
             for (int i = 50; i < 53; i++) items.setStack(i, icon(Items.GRAY_STAINED_GLASS_PANE, " "));
+            if (style != Styles.CUSTOM) {
+                items.setStack(51, icon(Items.MILK_BUCKET, "Asliga qaytarish"));
+                if (!editing) items.setStack(52, icon(Items.BRUSH, "O'zgartirish"));
+            }
             items.setStack(53, icon(Items.ARROW, "Orqaga"));
         }
 
@@ -169,9 +186,19 @@ public final class Menus {
         @Override
         public void onSlotClick(int slot, int button, SlotActionType action, PlayerEntity player) {
             if (slot == 53) {
-                if (player instanceof ServerPlayerEntity serverPlayer) openMain(serverPlayer, staff);
+                if (player instanceof ServerPlayerEntity serverPlayer) openStyles(serverPlayer, staff);
                 return;
             }
+            if (style != Styles.CUSTOM && (slot == 51 || (slot == 52 && !editing))) {
+                if (action == SlotActionType.PICKUP && player instanceof ServerPlayerEntity serverPlayer) {
+                    if (slot == 51) Loadout.resetKit(staff, style);
+                    // yopilayotgan oyna qayta saqlab yubormasin
+                    skipSave = true;
+                    openInventory(serverPlayer, staff, style, slot == 52);
+                }
+                return;
+            }
+            if (!editing) return;
             if (locked(slot) || action == SlotActionType.PICKUP_ALL) return;
             // Tayoqning o'zini qimirlatib bo'lmaydi
             if (slot >= 0 && slot < slots.size() && slots.get(slot).getStack().isOf(ArmiyaMod.STAFF)) return;
@@ -180,11 +207,19 @@ public final class Menus {
             save();
         }
 
+        private boolean skipSave;
+
+        @Override
+        public ItemStack quickMove(PlayerEntity player, int slot) {
+            return editing ? super.quickMove(player, slot) : ItemStack.EMPTY;
+        }
+
         private void save() {
+            if (!editing || skipSave) return;
             DefaultedList<ItemStack> list = DefaultedList.ofSize(Loadout.SIZE, ItemStack.EMPTY);
             for (int i = 0; i < 36; i++) list.set(i, items.getStack(i).copy());
             for (int i = 0; i < 5; i++) list.set(36 + i, items.getStack(45 + i).copy());
-            Loadout.write(staff, list);
+            Loadout.writeKit(staff, style, list, world);
         }
 
         @Override
