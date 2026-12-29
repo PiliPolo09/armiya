@@ -78,6 +78,10 @@ public final class Styles {
     private void offhand(Item item) { list.set(40, new ItemStack(item)); }
     private void totems(int n) { for (int i = 0; i < n; i++) add(Items.TOTEM_OF_UNDYING, 1); }
 
+    private void lungeSpear(Item item, int sharpness) {
+        add(ench(ench(new ItemStack(item), Enchantments.SHARPNESS, sharpness), Enchantments.LUNGE, 3));
+    }
+
     private void mace() {
         add(ench(ench(new ItemStack(Items.MACE), Enchantments.DENSITY, 5), Enchantments.WIND_BURST, 1));
     }
@@ -191,9 +195,9 @@ public final class Styles {
                 if (style == 22) s.add(Items.WIND_CHARGE, 32);
                 s.add(Items.GOLDEN_APPLE, 16); s.totems(4); s.offhand(Items.TOTEM_OF_UNDYING);
             }
-            case 24 -> { s.diamond(3); s.add(s.ench(new ItemStack(Items.DIAMOND_SPEAR), Enchantments.SHARPNESS, 3)); s.add(Items.GOLDEN_APPLE, 8); }
-            case 25 -> { s.netherite(4); s.sword(Items.NETHERITE_SPEAR, 5); s.mace(); s.add(Items.WIND_CHARGE, 64); s.add(Items.GOLDEN_APPLE, 16); s.totems(3); s.offhand(Items.TOTEM_OF_UNDYING); }
-            case 26 -> { s.netherite(4); s.elytra(); s.sword(Items.NETHERITE_SPEAR, 5); s.add(Items.FIREWORK_ROCKET, 64); s.add(Items.FIREWORK_ROCKET, 64); s.add(Items.GOLDEN_APPLE, 16); s.totems(3); s.offhand(Items.TOTEM_OF_UNDYING); }
+            case 24 -> { s.diamond(3); s.lungeSpear(Items.DIAMOND_SPEAR, 3); s.add(Items.GOLDEN_APPLE, 8); }
+            case 25 -> { s.netherite(4); s.lungeSpear(Items.NETHERITE_SPEAR, 5); s.add(Items.ENDER_PEARL, 16); s.mace(); s.add(Items.WIND_CHARGE, 64); s.add(Items.GOLDEN_APPLE, 16); s.totems(3); s.offhand(Items.TOTEM_OF_UNDYING); }
+            case 26 -> { s.netherite(4); s.elytra(); s.lungeSpear(Items.NETHERITE_SPEAR, 5); s.add(Items.FIREWORK_ROCKET, 64); s.add(Items.FIREWORK_ROCKET, 64); s.add(Items.GOLDEN_APPLE, 16); s.totems(3); s.offhand(Items.TOTEM_OF_UNDYING); }
             case 27 -> { s.diamond(2); s.sword(Items.DIAMOND_SWORD, 1); s.bow(1); s.add(Items.GOLDEN_APPLE, 4); }
             case 28 -> { s.iron(1); s.bow(3); s.add(Items.ARROW, 64); }
             case 29 -> { s.iron(1); s.crossbow(); s.add(Items.ARROW, 64); }

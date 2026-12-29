@@ -9,6 +9,9 @@ import net.minecraft.entity.Entity;
 import net.minecraft.block.BlockState;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.PotionContentsComponent;
+import net.minecraft.enchantment.EnchantmentHelper;
+import net.minecraft.enchantment.Enchantments;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.ai.goal.SwimGoal;
@@ -50,6 +53,8 @@ public class BotEntity extends HostileEntity {
     private boolean styled, legacy; // tayyor uslubda to'plamdagi hamma narsa ishlatiladi
     private int blockCd = 100, lavaCd = 120, cartCd = 100, crystalCd = 60, healPotionCd, fuse;
     private Entity bomb;
+    private int lungeCd, smashTicks; // spear hamlasi va mace zarbasi
+    private boolean airCombo; // qiyin daraja: havoda spear hamlasi, keyin mace
     private ItemStack handBeforeEating = null;
     private ItemStack chestBeforeElytra = null;
 
@@ -165,6 +170,7 @@ public class BotEntity extends HostileEntity {
         if (webCd > 0) webCd--;
         if (shieldOff > 0) shieldOff--;
         if (windCd > 0) windCd--;
+        if (lungeCd > 0) lungeCd--;
         if (flightCd > 0) flightCd--;
         refillOffhand();
 
@@ -187,6 +193,10 @@ public class BotEntity extends HostileEntity {
             return;
         }
         restoreChestplate();
+        if (smashTicks > 0) {
+            smash(world, target);
+            return;
+        }
 
         if (getHealth() < (level == 0 ? 6 : 10) && healCd == 0 && startEating()) return;
         if (can(2) && startFlight(world, dist)) return;
@@ -207,6 +217,8 @@ public class BotEntity extends HostileEntity {
 
     private void melee(ServerWorld world, PlayerEntity target, double dist) {
         rangedCharge = 0;
+        if (startCombo(dist)) return;
+        if (lunge(world, target, dist)) return;
         boolean falling = !isOnGround() && getVelocity().y < 0 && fallDistance > 1.5;
         boolean found = (falling && hold(s -> s.isOf(Items.MACE)))
                 || (can(1) && target.isBlocking() && hold(BotEntity::isAxe))
@@ -226,6 +238,7 @@ public class BotEntity extends HostileEntity {
                 setVelocity(to.x, 1.15, to.z);
                 playSound(SoundEvents.ENTITY_BREEZE_SHOOT, 1, 1);
                 windCd = 100;
+                smashTicks = 40;
                 return;
             }
         }
@@ -243,6 +256,77 @@ public class BotEntity extends HostileEntity {
             if (!isUsingItem()) setCurrentHand(Hand.OFF_HAND);
         } else if (isUsingItem() && getActiveHand() == Hand.OFF_HAND && dist >= 5) {
             clearActiveItem();
+        }
+    }
+
+    // ---------------- Spear hamlasi va mace ----------------
+
+    private int lungeLevel(ItemStack stack) {
+        if (!isSpear(stack)) return 0;
+        return EnchantmentHelper.getLevel(getEntityWorld().getRegistryManager()
+                .getOrThrow(RegistryKeys.ENCHANTMENT).getOrThrow(Enchantments.LUNGE), stack);
+    }
+
+    /** Uzoqda bo'lsangiz hamla qiladi, juda yaqin bo'lsangiz orqaga qochadi. */
+    private boolean lunge(ServerWorld world, PlayerEntity target, double dist) {
+        if (lungeCd > 0 || !isOnGround()) return false;
+        boolean forward = dist > 5 && dist < 12;
+        boolean back = dist < 2.5 && attackCd > 4;
+        if (!forward && !back) return false;
+        if (!hold(s -> lungeLevel(s) > 0)) return false;
+
+        double power = 0.35 * lungeLevel(getMainHandStack()) * (forward ? 1 : -0.8);
+        Vec3d way = new Vec3d(target.getX() - getX(), 0, target.getZ() - getZ()).normalize().multiply(power);
+        getNavigation().stop();
+        clearActiveItem();
+        setVelocity(way.x, 0.3, way.z);
+        swingHand(Hand.MAIN_HAND);
+        lungeCd = level == 0 ? 80 : level == 1 ? 50 : 30;
+        return true;
+    }
+
+    /** Faqat qiyin daraja: uzoqdan wind charge -> havoda spear hamlasi -> mace. */
+    private boolean startCombo(double dist) {
+        if (level != 2 || windCd > 0 || !isOnGround() || dist < 7 || dist > 16) return false;
+        int wind = find(s -> s.isOf(Items.WIND_CHARGE));
+        if (wind < 0 || !has(s -> s.isOf(Items.MACE)) || !has(s -> lungeLevel(s) > 0)) return false;
+        bag.getStack(wind).decrement(1);
+        getNavigation().stop();
+        clearActiveItem();
+        setVelocity(0, 1.15, 0);
+        playSound(SoundEvents.ENTITY_BREEZE_SHOOT, 1, 1);
+        windCd = 100;
+        smashTicks = 40;
+        airCombo = true;
+        return true;
+    }
+
+    /** Wind charge bilan sakragandan keyin: nishonga yo'nalib, tepadan mace bilan uradi. */
+    private void smash(ServerWorld world, PlayerEntity target) {
+        smashTicks--;
+        getNavigation().stop();
+        if (airCombo && smashTicks <= 34) {
+            airCombo = false;
+            if (hold(s -> lungeLevel(s) > 0)) {
+                Vec3d dash = new Vec3d(target.getX() - getX(), 0, target.getZ() - getZ()).normalize().multiply(1.3);
+                setVelocity(dash.x, 0.35, dash.z);
+                swingHand(Hand.MAIN_HAND);
+                return; // mace keyingi tickda qo'lga olinadi
+            }
+        }
+        hold(s -> s.isOf(Items.MACE));
+        Vec3d way = new Vec3d(target.getX() - getX(), 0, target.getZ() - getZ()).multiply(0.2);
+        if (way.length() > 0.6) way = way.normalize().multiply(0.6);
+        setVelocity(way.x, getVelocity().y, way.z);
+        if (getVelocity().y < 0 && distanceTo(target) < 3.5) {
+            swingHand(Hand.MAIN_HAND);
+            tryAttack(world, target);
+            setVelocity(0, 0.3, 0);
+            onLanding();
+            smashTicks = 0;
+            attackCd = 15;
+        } else if (smashTicks < 30 && isOnGround()) {
+            smashTicks = 0;
         }
     }
 
@@ -333,7 +417,7 @@ public class BotEntity extends HostileEntity {
         double dx = target.getX() - getX();
         double dz = target.getZ() - getZ();
 
-        if (pearlCd == 0 && dist > 14) {
+        if (pearlCd == 0 && dist > (has(s -> s.isOf(Items.MACE)) ? 10 : 14)) {
             int slot = find(s -> s.isOf(Items.ENDER_PEARL));
             if (slot >= 0) {
                 ItemStack stack = bag.getStack(slot);
