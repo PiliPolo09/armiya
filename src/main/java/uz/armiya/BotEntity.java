@@ -355,8 +355,7 @@ public class BotEntity extends HostileEntity {
         if (can(2) && webCd == 0 && dist < 5) {
             int slot = find(s -> s.isOf(Items.COBWEB));
             BlockPos pos = target.getBlockPos();
-            if (slot >= 0 && world.getBlockState(pos).isAir()) {
-                TempBlocks.place(world, pos, Blocks.COBWEB.getDefaultState(), 200);
+            if (slot >= 0 && TempBlocks.place(world, pos, Blocks.COBWEB.getDefaultState(), 200)) {
                 bag.getStack(slot).decrement(1);
                 webCd = 240;
             }

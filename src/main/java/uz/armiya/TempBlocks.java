@@ -9,6 +9,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 
 /** Botlar qo'ygan bloklar vaqt o'tgach yo'qoladi, arena buzilmaydi. */
 public final class TempBlocks {
@@ -19,9 +20,19 @@ public final class TempBlocks {
 
     public static boolean place(ServerWorld world, BlockPos pos, BlockState state, int ticks) {
         if (!world.getBlockState(pos).isAir()) return false;
+        // O'yinchi kabi: havoga qo'yib bo'lmaydi, yonida tayanch blok kerak
+        if (!hasSupport(world, pos) || !state.canPlaceAt(world, pos)) return false;
         world.setBlockState(pos, state);
         LIST.add(new Placed(world, pos.toImmutable(), state.getBlock(), now + ticks));
         return true;
+    }
+
+    private static boolean hasSupport(ServerWorld world, BlockPos pos) {
+        for (Direction side : Direction.values()) {
+            BlockPos next = pos.offset(side);
+            if (!world.getBlockState(next).getCollisionShape(world, next).isEmpty()) return true;
+        }
+        return false;
     }
 
     public static void tick(MinecraftServer server) {
