@@ -3,6 +3,10 @@ package uz.armiya;
 import java.util.UUID;
 import java.util.function.Predicate;
 import net.minecraft.block.Blocks;
+import net.minecraft.entity.decoration.EndCrystalEntity;
+import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.Entity;
+import net.minecraft.block.BlockState;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.component.type.PotionContentsComponent;
 import net.minecraft.entity.EntityType;
@@ -42,6 +46,10 @@ public class BotEntity extends HostileEntity {
     private int startDelay = 60, attackCd, rangedCharge, healCd, pearlCd = 60, potionCd = 100, webCd = 100;
     private int shieldOff, windCd, flightCd = 40, flightTime;
     private Flight flight = Flight.NONE;
+    private int level = 1; // 0 oson, 1 o'rta, 2 qiyin
+    private boolean styled, legacy; // tayyor uslubda to'plamdagi hamma narsa ishlatiladi
+    private int blockCd = 100, lavaCd = 120, cartCd = 100, crystalCd = 60, healPotionCd, fuse;
+    private Entity bomb;
     private ItemStack handBeforeEating = null;
     private ItemStack chestBeforeElytra = null;
 
@@ -59,8 +67,13 @@ public class BotEntity extends HostileEntity {
                 .add(EntityAttributes.FOLLOW_RANGE, 64.0);
     }
 
-    public void setup(UUID ownerId, DefaultedList<ItemStack> loadout) {
+    public void setup(UUID ownerId, DefaultedList<ItemStack> loadout, int level, int style) {
         this.owner = ownerId;
+        this.styled = style != Styles.CUSTOM;
+        this.legacy = style == 27;
+        this.level = level;
+        getAttributeInstance(EntityAttributes.MOVEMENT_SPEED)
+                .setBaseValue(level == 0 ? 0.24 : level == 1 ? 0.28 : 0.32);
         for (int i = 0; i < 36; i++) bag.setStack(i, loadout.get(i).copy());
         for (int i = 0; i < 4; i++) equipStack(ARMOR[i], loadout.get(36 + i).copy());
         equipStack(EquipmentSlot.OFFHAND, loadout.get(40).copy());
@@ -175,9 +188,12 @@ public class BotEntity extends HostileEntity {
         }
         restoreChestplate();
 
-        if (getHealth() < 10 && healCd == 0 && startEating()) return;
-        if (startFlight(world, dist)) return;
-        useUtility(world, target, dist);
+        if (getHealth() < (level == 0 ? 6 : 10) && healCd == 0 && startEating()) return;
+        if (can(2) && startFlight(world, dist)) return;
+        tickBomb(world);
+        if (usePotions(world)) return;
+        if (can(1)) useUtility(world, target, dist);
+        if (useBlocks(world, target, dist)) return;
 
         boolean bow = has(s -> s.isOf(Items.BOW) || s.isOf(Items.CROSSBOW)) && (find(BotEntity::isArrow) >= 0
                 || isArrow(getOffHandStack()));
@@ -193,16 +209,16 @@ public class BotEntity extends HostileEntity {
         rangedCharge = 0;
         boolean falling = !isOnGround() && getVelocity().y < 0 && fallDistance > 1.5;
         boolean found = (falling && hold(s -> s.isOf(Items.MACE)))
-                || (target.isBlocking() && hold(BotEntity::isAxe))
+                || (can(1) && target.isBlocking() && hold(BotEntity::isAxe))
                 || (dist > 3.2 && hold(BotEntity::isSpear))
                 || hold(BotEntity::isSword) || hold(BotEntity::isSpear) || hold(BotEntity::isAxe)
-                || hold(s -> s.isOf(Items.MACE)) || hold(s -> s.isOf(Items.TRIDENT));
+                || hold(s -> s.isOf(Items.MACE)) || hold(s -> s.isOf(Items.TRIDENT)) || hold(s -> s.isOf(Items.STICK));
 
         setSprinting(dist > 4);
         if (age % 8 == 0 || getNavigation().isIdle()) getNavigation().startMovingTo(target, dist > 4 ? 1.25 : 1.0);
 
         // Wind charge bilan sakrab, tepadan mace urish
-        if (windCd == 0 && isOnGround() && dist < 6 && has(s -> s.isOf(Items.MACE))) {
+        if (can(2) && windCd == 0 && isOnGround() && dist < 6 && has(s -> s.isOf(Items.MACE))) {
             int slot = find(s -> s.isOf(Items.WIND_CHARGE));
             if (slot >= 0) {
                 bag.getStack(slot).decrement(1);
@@ -220,12 +236,23 @@ public class BotEntity extends HostileEntity {
             swingHand(Hand.MAIN_HAND);
             tryAttack(world, target);
             double speed = getAttributeValue(EntityAttributes.ATTACK_SPEED);
-            attackCd = (int) Math.max(10, Math.ceil(20 / Math.max(0.1, speed)));
-        } else if (dist < 5 && attackCd > 4 && shieldOff == 0 && getOffHandStack().isOf(Items.SHIELD)) {
+            double slower = level == 0 ? 2.0 : level == 1 ? 1.4 : 1.0;
+            attackCd = (int) Math.ceil(Math.max(10, 20 / Math.max(0.1, speed)) * slower);
+            if (legacy) attackCd = level == 0 ? 14 : level == 1 ? 10 : 6;
+        } else if (can(1) && dist < 5 && attackCd > 4 && shieldOff == 0 && getOffHandStack().isOf(Items.SHIELD)) {
             if (!isUsingItem()) setCurrentHand(Hand.OFF_HAND);
         } else if (isUsingItem() && getActiveHand() == Hand.OFF_HAND && dist >= 5) {
             clearActiveItem();
         }
+    }
+
+    /** O'q sochilishi: katta son = yomonroq mo'ljal. */
+    private float spread() {
+        return level == 0 ? 14 : level == 1 ? 8 : 3;
+    }
+
+    private boolean can(int needed) {
+        return styled || level >= needed;
     }
 
     private void shoot(ServerWorld world, PlayerEntity target, double dist, boolean bow) {
@@ -240,6 +267,8 @@ public class BotEntity extends HostileEntity {
         ItemStack weapon = getMainHandStack();
         if (!isUsingItem()) setCurrentHand(Hand.MAIN_HAND);
         int needed = weapon.isOf(Items.CROSSBOW) ? 30 : weapon.isOf(Items.TRIDENT) ? 35 : 22;
+        if (level == 0) needed *= 2;
+        else if (level == 1) needed = needed * 7 / 5;
         if (++rangedCharge < needed) return;
         rangedCharge = 0;
         clearActiveItem();
@@ -249,7 +278,7 @@ public class BotEntity extends HostileEntity {
         double dy = target.getY() + 1.0 - (getEyeY() - 0.1) + Math.sqrt(dx * dx + dz * dz) * 0.2;
         if (weapon.isOf(Items.TRIDENT)) {
             TridentEntity thrown = new TridentEntity(world, this, weapon.copy());
-            ProjectileEntity.spawnWithVelocity(thrown, world, weapon, dx, dy, dz, 1.6f, 3);
+            ProjectileEntity.spawnWithVelocity(thrown, world, weapon, dx, dy, dz, 1.6f, spread());
             playSound(SoundEvents.ITEM_TRIDENT_THROW.value(), 1, 1);
             return;
         }
@@ -262,7 +291,7 @@ public class BotEntity extends HostileEntity {
             ammo = bag.getStack(slot);
         }
         PersistentProjectileEntity arrow = ProjectileUtil.createArrowProjectile(this, ammo.copyWithCount(1), 1.0f, weapon);
-        ProjectileEntity.spawnWithVelocity(arrow, world, ammo, dx, dy, dz, 1.8f, 3);
+        ProjectileEntity.spawnWithVelocity(arrow, world, ammo, dx, dy, dz, 1.8f, spread());
         ammo.decrement(1);
         playSound(SoundEvents.ENTITY_ARROW_SHOOT, 1, 1);
     }
@@ -272,16 +301,19 @@ public class BotEntity extends HostileEntity {
     private boolean startEating() {
         int slot = find(s -> s.isOf(Items.ENCHANTED_GOLDEN_APPLE));
         if (slot < 0) slot = find(s -> s.isOf(Items.GOLDEN_APPLE));
-        if (slot < 0) slot = find(s -> s.isOf(Items.POTION));
         if (slot < 0) slot = find(s -> s.get(DataComponentTypes.FOOD) != null);
         if (slot < 0) return false;
+        consume(slot);
+        healCd = 160;
+        return true;
+    }
+
+    private void consume(int slot) {
         clearActiveItem();
         handBeforeEating = getMainHandStack();
         equipStack(EquipmentSlot.MAINHAND, bag.removeStack(slot));
         setCurrentHand(Hand.MAIN_HAND);
         getNavigation().stop();
-        healCd = 160;
-        return true;
     }
 
     private boolean finishEating() {
@@ -313,36 +345,177 @@ public class BotEntity extends HostileEntity {
         }
 
         if (potionCd == 0 && dist < 9) {
-            int slot = find(s -> s.isOf(Items.SPLASH_POTION) || s.isOf(Items.LINGERING_POTION));
+            int slot = find(s -> isPotion(s) && !s.isOf(Items.POTION) && !isGood(s));
             if (slot >= 0) {
-                ItemStack stack = bag.getStack(slot);
-                boolean good = false;
-                PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
-                if (contents != null) {
-                    for (StatusEffectInstance effect : contents.getEffects()) {
-                        good |= effect.getEffectType().value().isBeneficial();
-                    }
-                }
-                ProjectileEntity potion = stack.isOf(Items.SPLASH_POTION)
-                        ? new SplashPotionEntity(world, this, stack.copyWithCount(1))
-                        : new LingeringPotionEntity(world, this, stack.copyWithCount(1));
-                // Foydali potion o'z oyog'iga, zararlisi sizga
-                ProjectileEntity.spawnWithVelocity(potion, world, stack,
-                        good ? 0 : dx, good ? -1 : dist * 0.15, good ? 0 : dz, good ? 0.5f : 0.8f, 1);
-                stack.decrement(1);
+                throwPotion(world, slot, dx, dist * 0.15, dz, 0.8f);
                 potionCd = 200;
             }
         }
 
-        if (webCd == 0 && dist < 5) {
+        if (can(2) && webCd == 0 && dist < 5) {
             int slot = find(s -> s.isOf(Items.COBWEB));
             BlockPos pos = target.getBlockPos();
             if (slot >= 0 && world.getBlockState(pos).isAir()) {
-                world.setBlockState(pos, Blocks.COBWEB.getDefaultState());
+                TempBlocks.place(world, pos, Blocks.COBWEB.getDefaultState(), 200);
                 bag.getStack(slot).decrement(1);
                 webCd = 240;
             }
         }
+    }
+
+    // ---------------- Potionlar ----------------
+
+    private static boolean isPotion(ItemStack s) {
+        return s.isOf(Items.POTION) || s.isOf(Items.SPLASH_POTION) || s.isOf(Items.LINGERING_POTION);
+    }
+
+    private static boolean isGood(ItemStack stack) {
+        PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+        if (contents == null) return false;
+        for (StatusEffectInstance effect : contents.getEffects()) {
+            if (effect.getEffectType().value().isBeneficial()) return true;
+        }
+        return false;
+    }
+
+    private static boolean isHealing(ItemStack stack) {
+        PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+        if (contents == null) return false;
+        for (StatusEffectInstance effect : contents.getEffects()) {
+            if (effect.getEffectType().value().isInstant() && effect.getEffectType().value().isBeneficial()) return true;
+        }
+        return false;
+    }
+
+    private boolean isMissingBuff(ItemStack stack) {
+        PotionContentsComponent contents = stack.get(DataComponentTypes.POTION_CONTENTS);
+        if (contents == null) return false;
+        for (StatusEffectInstance effect : contents.getEffects()) {
+            if (effect.getEffectType().value().isBeneficial() && !effect.getEffectType().value().isInstant()
+                    && !hasStatusEffect(effect.getEffectType())) return true;
+        }
+        return false;
+    }
+
+    private void throwPotion(ServerWorld world, int slot, double x, double y, double z, float power) {
+        ItemStack stack = bag.getStack(slot);
+        ProjectileEntity potion = stack.isOf(Items.LINGERING_POTION)
+                ? new LingeringPotionEntity(world, this, stack.copyWithCount(1))
+                : new SplashPotionEntity(world, this, stack.copyWithCount(1));
+        ProjectileEntity.spawnWithVelocity(potion, world, stack, x, y, z, power, 1);
+        stack.decrement(1);
+    }
+
+    /** Joni kamaysa davolovchi, kuch kerak bo'lsa kuchaytiruvchi potion. */
+    private boolean usePotions(ServerWorld world) {
+        if (healPotionCd > 0) {
+            healPotionCd--;
+            return false;
+        }
+        int slot = getHealth() < 12 ? find(s -> isPotion(s) && isHealing(s)) : -1;
+        if (slot < 0) slot = find(s -> isPotion(s) && isMissingBuff(s));
+        if (slot < 0) return false;
+        healPotionCd = level == 0 ? 80 : level == 1 ? 40 : 20;
+        if (bag.getStack(slot).isOf(Items.POTION)) {
+            consume(slot);
+            return true;
+        }
+        throwPotion(world, slot, 0, -1, 0, 0.5f);
+        return false;
+    }
+
+    // ---------------- Blok, lava, suv, cart, crystal ----------------
+
+    private boolean useBlocks(ServerWorld world, PlayerEntity target, double dist) {
+        if (blockCd > 0) blockCd--;
+        if (lavaCd > 0) lavaCd--;
+        if (cartCd > 0) cartCd--;
+        if (crystalCd > 0) crystalCd--;
+        int slow = level == 0 ? 3 : level == 1 ? 2 : 1;
+
+        if (isOnFire()) {
+            int water = find(s -> s.isOf(Items.WATER_BUCKET));
+            if (water >= 0) TempBlocks.place(world, getBlockPos(), Blocks.WATER.getDefaultState(), 30);
+        }
+
+        BlockPos feet = target.getBlockPos();
+        if (lavaCd == 0 && dist < 5 && find(s -> s.isOf(Items.LAVA_BUCKET)) >= 0
+                && TempBlocks.place(world, feet, Blocks.LAVA.getDefaultState(), 40)) {
+            lavaCd = 160 * slow;
+        }
+
+        if (bomb == null && cartCd == 0 && dist > 2 && dist < 10) {
+            int cart = find(s -> s.isOf(Items.TNT_MINECART));
+            int rail = find(s -> s.isOf(Items.RAIL));
+            if (cart >= 0 && rail >= 0 && TempBlocks.place(world, feet, Blocks.RAIL.getDefaultState(), 60)) {
+                Entity minecart = EntityType.TNT_MINECART.create(world, SpawnReason.TRIGGERED);
+                if (minecart != null) {
+                    minecart.refreshPositionAndAngles(feet.getX() + 0.5, feet.getY() + 0.1, feet.getZ() + 0.5, 0, 0);
+                    world.spawnEntity(minecart);
+                    bag.getStack(cart).decrement(1);
+                    bag.getStack(rail).decrement(1);
+                    bomb = minecart;
+                    fuse = 10 * slow;
+                    cartCd = 100 * slow;
+                }
+            }
+        }
+
+        if (bomb == null && crystalCd == 0 && dist > 2 && dist < 6) {
+            int crystal = find(s -> s.isOf(Items.END_CRYSTAL));
+            int obsidian = find(s -> s.isOf(Items.OBSIDIAN));
+            if (crystal >= 0 && obsidian >= 0) {
+                BlockPos base = feet.offset(getHorizontalFacing().getOpposite());
+                if (TempBlocks.place(world, base, Blocks.OBSIDIAN.getDefaultState(), 100)) {
+                    EndCrystalEntity end = new EndCrystalEntity(world, base.getX() + 0.5, base.getY() + 1, base.getZ() + 0.5);
+                    end.setShowBottom(false);
+                    world.spawnEntity(end);
+                    bag.getStack(crystal).decrement(1);
+                    bag.getStack(obsidian).decrement(1);
+                    bomb = end;
+                    fuse = 8 * slow;
+                    crystalCd = 50 * slow;
+                }
+            }
+        }
+
+        // Siz balandda bo'lsangiz yoki oldinda bo'shliq bo'lsa, blok qo'yadi
+        if (blockCd == 0) {
+            int slot = find(s -> s.isOf(Items.OAK_PLANKS) || s.isOf(Items.WHITE_WOOL));
+            if (slot >= 0) {
+                BlockState block = bag.getStack(slot).isOf(Items.WHITE_WOOL)
+                        ? Blocks.WHITE_WOOL.getDefaultState() : Blocks.OAK_PLANKS.getDefaultState();
+                BlockPos ahead = getBlockPos().offset(getHorizontalFacing()).down();
+                if (target.getY() - getY() > 1.5 && dist < 8 && isOnGround()) {
+                    BlockPos under = getBlockPos();
+                    jump();
+                    setPosition(getX(), getY() + 1.0, getZ());
+                    if (TempBlocks.place(world, under, block, 600)) bag.getStack(slot).decrement(1);
+                    blockCd = 10 * slow;
+                    return true;
+                }
+                if (world.getBlockState(ahead).isAir() && world.getBlockState(ahead.down()).isAir()
+                        && target.getY() >= getY() - 1) {
+                    if (TempBlocks.place(world, ahead, block, 600)) bag.getStack(slot).decrement(1);
+                    blockCd = 3 * slow;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Cart yoki crystal portlashi: arena bloklarini buzmaydi. */
+    private void tickBomb(ServerWorld world) {
+        if (bomb == null) return;
+        if (bomb.isRemoved()) {
+            bomb = null;
+            return;
+        }
+        if (--fuse > 0) return;
+        Vec3d pos = new Vec3d(bomb.getX(), bomb.getY(), bomb.getZ());
+        bomb.discard();
+        bomb = null;
+        world.createExplosion(this, pos.x, pos.y, pos.z, 3.5f, World.ExplosionSourceType.NONE);
     }
 
     // ---------------- Elitra ----------------

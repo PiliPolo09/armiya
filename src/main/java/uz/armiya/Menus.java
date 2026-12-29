@@ -32,6 +32,47 @@ public final class Menus {
                 (syncId, inv, p) -> new LoadoutMenu(syncId, inv, staff), Text.literal("Botlar inventari")));
     }
 
+    private static void openStyles(ServerPlayerEntity player, ItemStack staff) {
+        player.openHandledScreen(new SimpleNamedScreenHandlerFactory(
+                (syncId, inv, p) -> new StyleMenu(syncId, inv, staff), Text.literal("Uslub tanlang")));
+    }
+
+    static class StyleMenu extends GenericContainerScreenHandler {
+        private final ItemStack staff;
+
+        StyleMenu(int syncId, PlayerInventory playerInventory, ItemStack staff) {
+            this(syncId, playerInventory, staff, new SimpleInventory(54));
+        }
+
+        private StyleMenu(int syncId, PlayerInventory playerInventory, ItemStack staff, SimpleInventory buttons) {
+            super(ScreenHandlerType.GENERIC_9X6, syncId, playerInventory, buttons, 6);
+            this.staff = staff;
+            for (int i = 0; i < 54; i++) {
+                buttons.setStack(i, i < Styles.NAMES.length ? icon(Styles.ICONS[i], Styles.NAMES[i])
+                        : icon(Items.GRAY_STAINED_GLASS_PANE, " "));
+            }
+            buttons.setStack(53, icon(Items.ARROW, "Orqaga"));
+        }
+
+        @Override
+        public void onSlotClick(int slot, int button, SlotActionType action, PlayerEntity player) {
+            if (!(player instanceof ServerPlayerEntity serverPlayer) || slot < 0) return;
+            if (action != SlotActionType.PICKUP && action != SlotActionType.QUICK_MOVE) return;
+            if (slot == 53) {
+                openMain(serverPlayer, staff);
+            } else if (slot < Styles.NAMES.length) {
+                Loadout.setStyle(staff, slot);
+                if (slot == Styles.CUSTOM) openInventory(serverPlayer, staff);
+                else openMain(serverPlayer, staff);
+            }
+        }
+
+        @Override
+        public ItemStack quickMove(PlayerEntity player, int slot) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     static class MainMenu extends GenericContainerScreenHandler {
         private final ItemStack staff;
         private final SimpleInventory buttons;
@@ -57,7 +98,13 @@ public final class Menus {
             buttons.setStack(4, number);
             buttons.setStack(5, icon(Items.LIME_CONCRETE, "+1"));
             buttons.setStack(6, icon(Items.GREEN_CONCRETE, "+10"));
-            buttons.setStack(13, icon(Items.CHEST, "Inventar"));
+            buttons.setStack(11, icon(Items.CHEST, "Custom inventar"));
+            int style = Loadout.style(staff);
+            buttons.setStack(13, icon(Styles.ICONS[style], "Uslub: " + Styles.NAMES[style]));
+            int level = Loadout.level(staff);
+            Item sword = level == 0 ? Items.WOODEN_SWORD : level == 1 ? Items.IRON_SWORD : Items.NETHERITE_SWORD;
+            String levelName = level == 0 ? "Oson" : level == 1 ? "O'rta" : "Qiyin";
+            buttons.setStack(15, icon(sword, "Daraja: " + levelName));
             buttons.setStack(20, icon(Items.DIAMOND_SWORD, "Chaqirish"));
             buttons.setStack(22, icon(Items.CLOCK, Army.frozen ? "Davom ettirish" : "To'xtatish"));
             buttons.setStack(24, icon(Items.BARRIER, "Hammasini yo'q qilish"));
@@ -73,7 +120,9 @@ public final class Menus {
                 case 3 -> Loadout.setCount(staff, count - 1);
                 case 5 -> Loadout.setCount(staff, count + 1);
                 case 6 -> Loadout.setCount(staff, count + 10);
-                case 13 -> { openInventory(serverPlayer, staff); return; }
+                case 11 -> { openInventory(serverPlayer, staff); return; }
+                case 13 -> { openStyles(serverPlayer, staff); return; }
+                case 15 -> Loadout.setLevel(staff, (Loadout.level(staff) + 1) % 3);
                 case 20 -> { serverPlayer.closeHandledScreen(); Army.summon(serverPlayer, staff); return; }
                 case 22 -> Army.frozen = !Army.frozen;
                 case 24 -> Army.removeAll(serverPlayer);

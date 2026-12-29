@@ -1,6 +1,8 @@
 package uz.armiya;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
@@ -37,6 +39,9 @@ public class ArmiyaMod implements ModInitializer {
         FabricDefaultAttributeRegistry.register(BOT, BotEntity.attributes());
 
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.COMBAT).register(entries -> entries.add(STAFF));
+
+        ServerTickEvents.END_SERVER_TICK.register(TempBlocks::tick);
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> TempBlocks.clear());
 
         // Dunyoga kirganda tayoq beriladi (agar yo'q bo'lsa)
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> {

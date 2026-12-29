@@ -26,9 +26,34 @@ public final class Loadout {
                 .copyNbt().getInt("count", 10);
     }
 
+    /** 0 = oson, 1 = o'rta, 2 = qiyin */
+    public static int level(ItemStack staff) {
+        return staff.getOrDefault(DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
+                .copyNbt().getInt("level", 1);
+    }
+
+    public static int style(ItemStack staff) {
+        return staff.getOrDefault(DataComponentTypes.CUSTOM_DATA, NbtComponent.DEFAULT)
+                .copyNbt().getInt("style", Styles.CUSTOM);
+    }
+
+    public static void setStyle(ItemStack staff, int style) {
+        save(staff, count(staff), level(staff), style);
+    }
+
     public static void setCount(ItemStack staff, int count) {
+        save(staff, Math.max(1, Math.min(100, count)), level(staff), style(staff));
+    }
+
+    public static void setLevel(ItemStack staff, int level) {
+        save(staff, count(staff), level, style(staff));
+    }
+
+    private static void save(ItemStack staff, int count, int level, int style) {
         NbtCompound nbt = new NbtCompound();
-        nbt.putInt("count", Math.max(1, Math.min(100, count)));
+        nbt.putInt("count", count);
+        nbt.putInt("level", level);
+        nbt.putInt("style", style);
         staff.set(DataComponentTypes.CUSTOM_DATA, NbtComponent.of(nbt));
     }
 }

@@ -18,7 +18,8 @@ public final class Army {
         frozen = false;
         ServerWorld world = (ServerWorld) player.getEntityWorld();
         int count = Loadout.count(staff);
-        DefaultedList<ItemStack> loadout = Loadout.read(staff);
+        int style = Loadout.style(staff);
+        DefaultedList<ItemStack> loadout = style == Styles.CUSTOM ? Loadout.read(staff) : Styles.build(style, world);
 
         double yaw = Math.toRadians(player.getYaw());
         double fx = -Math.sin(yaw), fz = Math.cos(yaw);
@@ -31,7 +32,7 @@ public final class Army {
 
             BotEntity bot = new BotEntity(ArmiyaMod.BOT, world);
             bot.refreshPositionAndAngles(x, floorY(world, x, player.getY(), z), z, player.getYaw() + 180, 0);
-            bot.setup(player.getUuid(), loadout);
+            bot.setup(player.getUuid(), loadout, Loadout.level(staff), style);
             world.spawnEntity(bot);
             BOTS.add(bot);
         }
@@ -52,6 +53,7 @@ public final class Army {
     }
 
     public static void removeAll(ServerPlayerEntity player) {
+        TempBlocks.clear();
         BOTS.removeIf(bot -> {
             if (bot.isRemoved()) return true;
             if (bot.isOwner(player.getUuid())) {
